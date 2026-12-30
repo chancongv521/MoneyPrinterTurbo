@@ -482,6 +482,19 @@ match_materials_to_script = false
 reference_video_max_duration_seconds = 300
 reference_video_max_download_mb = 300
 reference_frame_count = 6
+# yt-dlp settings for sites that need them. YouTube needs browser cookies for
+# its bot check and a node JS runtime; bilibili/douyin need curl_cffi
+# impersonation. Empty values use the first local browser profile found for
+# --cookies-from-browser and the built-in per-site defaults below; set
+# reference_video_use_browser_cookies = false to never read browser cookies.
+reference_video_use_browser_cookies = true
+reference_video_cookies_from_browser = ""
+reference_video_js_runtime = ""
+reference_video_impersonate = ""
+reference_video_proxy = ""
+# Optional path to a specific yt-dlp executable. Empty uses the one on PATH;
+# set it when another copy is newer and the PATH one reports no formats.
+reference_video_ytdlp_path = ""
 # Vision model used to describe the reference key frames. Empty uses the
 # configured LLM provider's model, which must accept image input.
 reference_vision_model = ""

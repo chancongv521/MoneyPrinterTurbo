@@ -193,6 +193,22 @@ class TestAnalyze:
             with pytest.raises(reference_video.ReferenceVideoError, match="yt-dlp"):
                 reference_video._download("https://example.com/v", tmp_path)
 
+    def test_configured_ytdlp_path_is_preferred_over_path(self, tmp_path):
+        configured = tmp_path / "custom-yt-dlp"
+        configured.write_text("#!/bin/sh\n", encoding="utf-8")
+        with patch.dict(
+            reference_video.config.app, {"reference_video_ytdlp_path": str(configured)}
+        ), patch.object(reference_video.shutil, "which", return_value="/usr/bin/yt-dlp") as which:
+            assert reference_video._ytdlp_executable() == str(configured)
+        which.assert_not_called()
+
+    def test_missing_configured_ytdlp_path_falls_back_to_path(self, tmp_path):
+        with patch.dict(
+            reference_video.config.app,
+            {"reference_video_ytdlp_path": str(tmp_path / "missing")},
+        ), patch.object(reference_video.shutil, "which", return_value="/usr/bin/yt-dlp"):
+            assert reference_video._ytdlp_executable() == "/usr/bin/yt-dlp"
+
     def test_download_failure_surfaces_tail(self, tmp_path):
         with (
             patch.object(reference_video.shutil, "which", return_value="/usr/bin/yt-dlp"),
@@ -226,6 +242,81 @@ class TestAnalyze:
         assert fmt.startswith("bv*[vcodec^=avc1]+ba/")
         assert command[command.index("--merge-output-format") + 1] == "mp4"
         assert command[-1] == "https://example.com/v"
+
+    def test_download_extra_args_include_platform_defaults(self, tmp_path):
+        captured = {}
+
+        def fake_run(command, **_kwargs):
+            captured["command"] = command
+            (tmp_path / "reference.mp4").write_bytes(b"x")
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+        with (
+            patch.dict(
+                reference_video.config.app,
+                {
+                    "reference_video_use_browser_cookies": True,
+                    "reference_video_cookies_from_browser": "",
+                    "reference_video_js_runtime": "",
+                    "reference_video_impersonate": "",
+                    "reference_video_proxy": "",
+                },
+            ),
+            patch.object(reference_video.shutil, "which", side_effect=lambda name: "/usr/bin/node" if name == "node" else "/usr/bin/yt-dlp"),
+            patch.object(reference_video, "_detect_browser", return_value="chrome"),
+            patch.object(reference_video.subprocess, "run", side_effect=fake_run),
+        ):
+            reference_video._download("https://www.youtube.com/watch?v=x", tmp_path)
+
+        command = captured["command"]
+        assert command[command.index("--cookies-from-browser") + 1] == "chrome"
+        assert command[command.index("--js-runtimes") + 1] == "node"
+        assert "res,fps,vcodec:h264,acodec:m4a" in command
+
+    def test_download_extra_args_turn_off_with_flag_and_bilibili_impersonates(self):
+        with patch.dict(
+            reference_video.config.app,
+            {
+                "reference_video_use_browser_cookies": False,
+                "reference_video_cookies_from_browser": "firefox",
+                "reference_video_js_runtime": "",
+                "reference_video_impersonate": "",
+                "reference_video_proxy": "",
+            },
+        ), patch.object(reference_video.shutil, "which", side_effect=lambda name: "/usr/bin/node" if name == "node" else "/usr/bin/yt-dlp"):
+            args = reference_video._download_extra_args("https://www.bilibili.com/video/BV1x")
+        assert "--cookies-from-browser" not in args
+        assert "--impersonate" in args and "chrome" in args
+
+    def test_download_bot_check_error_is_actionable(self, tmp_path):
+        with (
+            patch.object(reference_video.shutil, "which", return_value="/usr/bin/yt-dlp"),
+            patch.object(
+                reference_video.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    args=[], returncode=1, stdout="",
+                    stderr="ERROR: Sign in to confirm you're not a bot",
+                ),
+            ),
+            pytest.raises(reference_video.ReferenceVideoError, match="bot check"),
+        ):
+            reference_video._download("https://www.youtube.com/watch?v=x", tmp_path)
+
+    def test_download_no_formats_error_mentions_update(self, tmp_path):
+        with (
+            patch.object(reference_video.shutil, "which", return_value="/usr/bin/yt-dlp"),
+            patch.object(
+                reference_video.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(
+                    args=[], returncode=1, stdout="",
+                    stderr="ERROR: No video formats found!",
+                ),
+            ),
+            pytest.raises(reference_video.ReferenceVideoError, match="update yt-dlp"),
+        ):
+            reference_video._download("https://www.youtube.com/watch?v=x", tmp_path)
 
 
 class TestTranscribeRetry:

@@ -9,10 +9,28 @@ original shots are never reused.
 
 ## Requirements
 
-- `yt-dlp` on `PATH`. It is not a project dependency; install it separately.
-  Without it the task fails at the preparing stage with an explicit message.
-- The site must be one yt-dlp can download without a login. Private or
-  login-only pages fail with the downloader's last error line.
+- `yt-dlp` on `PATH`, or at `reference_video_ytdlp_path` in `[app]`. It is not a
+  project dependency; install it separately. Without it the task fails at the
+  preparing stage with an explicit message. YouTube's extractor changes often,
+  so a copy that is a few months old can report "No video formats found"; point
+  `reference_video_ytdlp_path` at a newer build or update the PATH one.
+- The site must be one yt-dlp can download. YouTube applies a bot check that
+  needs browser cookies and a JS runtime; bilibili and douyin apply rate limits
+  that usually need browser cookies and curl_cffi impersonation. The task fills
+  these in per site, the same way a local snapfetch setup does:
+  - cookies: `--cookies-from-browser` with the first local browser profile that
+    exists, overridable by `reference_video_cookies_from_browser`; set
+    `reference_video_use_browser_cookies = false` to disable reading browser
+    cookies entirely.
+  - JS runtime: `--js-runtimes node` for YouTube when `node` is on `PATH`,
+    overridable by `reference_video_js_runtime`; needs `yt-dlp-ejs` installed
+    for the n-challenge.
+  - impersonation: `--impersonate chrome` for bilibili/douyin when `curl_cffi`
+    is importable by the yt-dlp interpreter, overridable by
+    `reference_video_impersonate`.
+  - proxy: `reference_video_proxy`, or the `[proxy]` section when empty.
+  Browser cookies are read for the signed-in sites, so the download runs as the
+  logged-in account; the task records only the URL without its query string.
 - yt-dlp asks for an H.264 video stream merged into MP4 first, because some
   hosts default to AV1/HEVC that FFmpeg builds without a software decoder
   cannot extract frames from. A site that only offers other codecs still

@@ -128,27 +128,153 @@ def validate_url(url: str) -> str:
     return candidate
 
 
+# Hosts that need extra yt-dlp settings to download reliably, mirroring the
+# settings a local snapfetch (yt-dlp wrapper) setup uses: browser cookies and a
+# JS runtime for YouTube's n-challenge, curl_cffi fingerprinting for bilibili.
+_BROWSER_PROFILE_DIRS = {
+    "chrome": ("Library/Application Support/Google/Chrome", ".config/google-chrome", "Google/Chrome/User Data"),
+    "edge": ("Library/Application Support/Microsoft Edge", ".config/microsoft-edge", "Microsoft/Edge/User Data"),
+    "brave": ("Library/Application Support/BraveSoftware/Brave-Browser", ".config/BraveSoftware/Brave-Browser", "BraveSoftware/Brave-Browser/User Data"),
+    "chromium": ("Library/Application Support/Chromium", ".config/chromium", "Chromium/User Data"),
+    "firefox": ("Library/Application Support/Firefox", ".mozilla/firefox", "Mozilla/Firefox"),
+}
+_PLATFORM_DEFAULTS = {
+    "youtube": {"cookies": True, "js-runtime": "node"},
+    "bilibili": {"cookies": True, "impersonate": "chrome"},
+    "douyin": {"cookies": True, "impersonate": "chrome"},
+}
+_DOWNLOAD_RETRIES = 2
+_DOWNLOAD_CONCURRENT_FRAGMENTS = 4
+_BOT_CHECK_MARKERS = (
+    "Sign in to confirm you’re not a bot",
+    "Sign in to confirm you're not a bot",
+)
+_RATE_LIMIT_MARKERS = ("HTTP Error 412", "Precondition Failed", "412: Precondition")
+
+
+def _platform_key(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    for key, domains in (
+        ("youtube", ("youtube.com", "youtu.be", "youtube-nocookie.com")),
+        ("bilibili", ("bilibili.com", "b23.tv", "bili2233.cn")),
+        ("douyin", ("douyin.com", "iesdouyin.com")),
+    ):
+        if any(host == d or host.endswith("." + d) for d in domains):
+            return key
+    return "generic"
+
+
+def _detect_browser() -> str | None:
+    """Return the first browser with a local profile, for --cookies-from-browser."""
+    for name, candidates in _BROWSER_PROFILE_DIRS.items():
+        for relative in candidates:
+            if (Path.home() / relative).is_dir():
+                return name
+    return None
+
+
+def _download_extra_args(url: str) -> list[str]:
+    """Platform-specific yt-dlp flags: cookies, JS runtime, impersonation."""
+    defaults = _PLATFORM_DEFAULTS.get(_platform_key(url), {})
+    args: list[str] = []
+    if config.app.get("reference_video_use_browser_cookies", True):
+        cookies = str(config.app.get("reference_video_cookies_from_browser", "") or "").strip()
+        if not cookies and defaults.get("cookies"):
+            cookies = _detect_browser() or ""
+        if cookies:
+            args += ["--cookies-from-browser", cookies]
+    js_runtime = str(config.app.get("reference_video_js_runtime", "") or "").strip()
+    if not js_runtime and defaults.get("js-runtime") and shutil.which("node"):
+        js_runtime = "node"
+    if js_runtime:
+        args += ["--js-runtimes", js_runtime]
+    impersonate = str(config.app.get("reference_video_impersonate", "") or "").strip()
+    if not impersonate and defaults.get("impersonate"):
+        impersonate = defaults["impersonate"]
+    if impersonate:
+        args += ["--impersonate", impersonate]
+    proxy = str(config.app.get("reference_video_proxy", "") or "").strip()
+    if not proxy and isinstance(config.proxy, dict):
+        proxy = str(config.proxy.get("https") or config.proxy.get("http") or "").strip()
+    if proxy:
+        args += ["--proxy", proxy]
+    return args
+
+
+def _download_error_message(stderr: str, url: str) -> str:
+    """Translate common yt-dlp failures into an actionable one-line hint."""
+    text = stderr or ""
+    if any(marker in text for marker in _BOT_CHECK_MARKERS):
+        return (
+            "YouTube requires sign-in (bot check). Log in to YouTube in your "
+            "browser, or set reference_video_cookies_from_browser / pass a "
+            "cookies.txt; set reference_video_use_browser_cookies = false to "
+            "disable the automatic browser cookies."
+        )
+    if any(marker in text for marker in _RATE_LIMIT_MARKERS):
+        return "the site rate-limited the download (HTTP 412); retry later or supply cookies"
+    if "No video formats found" in text:
+        return (
+            "yt-dlp found no downloadable formats. The site may have changed; "
+            "update yt-dlp or point reference_video_ytdlp_path at a newer copy."
+        )
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else "unknown error"
+
+
+def _ytdlp_executable() -> str | None:
+    """Locate yt-dlp: an explicit config path first, then PATH.
+
+    YouTube changes its extractor often; a yt-dlp that is a few months old can
+    fail with "No video formats found" even when the link is fine. Users who
+    keep a newer yt-dlp elsewhere (for example in a snapfetch venv) can point
+    reference_video_ytdlp_path at it instead of upgrading the system one.
+    """
+    configured = str(config.app.get("reference_video_ytdlp_path", "") or "").strip()
+    if configured:
+        expanded = str(Path(configured).expanduser())
+        if Path(expanded).is_file():
+            return expanded
+        logger.warning(
+            f"reference_video_ytdlp_path does not exist: {configured}; falling back to PATH"
+        )
+    return shutil.which("yt-dlp")
+
+
 def _download(url: str, work_dir: Path) -> Path:
-    executable = shutil.which("yt-dlp")
+    executable = _ytdlp_executable()
     if not executable:
         raise ReferenceVideoError(
             "yt-dlp is not installed; install it to download reference videos"
         )
     limit = max_download_bytes()
+    # Prefer H.264: some hosts default to AV1/HEVC, which many FFmpeg builds
+    # cannot decode in software, leaving no frames to describe. Sort keeps
+    # the old codec preference even when a selector returns several formats.
     command = [
         executable,
+        "--ignore-config",
         "--no-playlist",
         "--no-warnings",
         "--no-progress",
         "--restrict-filenames",
-        # Prefer H.264: some hosts default to AV1/HEVC, which many FFmpeg
-        # builds cannot decode in software, leaving no frames to describe.
+        "--socket-timeout",
+        "20",
+        "--retries",
+        str(_DOWNLOAD_RETRIES),
+        "--fragment-retries",
+        str(_DOWNLOAD_RETRIES),
+        "-N",
+        str(_DOWNLOAD_CONCURRENT_FRAGMENTS),
         "-f",
         "bv*[vcodec^=avc1]+ba/bv*[vcodec^=h264]+ba/bv*+ba/b",
+        "-S",
+        "res,fps,vcodec:h264,acodec:m4a",
         "--merge-output-format",
         "mp4",
         "--max-filesize",
         f"{limit // (1024 * 1024)}M",
+        *_download_extra_args(url),
         "-o",
         str(work_dir / "reference.%(ext)s"),
         "--",
@@ -168,9 +294,10 @@ def _download(url: str, work_dir: Path) -> Path:
     except OSError as exc:
         raise ReferenceVideoError(f"could not run yt-dlp: {exc}") from exc
     if completed.returncode != 0:
-        detail = (completed.stderr or "").strip().splitlines()
-        tail = detail[-1] if detail else "unknown error"
-        raise ReferenceVideoError(f"failed to download the reference video: {tail}")
+        raise ReferenceVideoError(
+            f"failed to download the reference video: "
+            f"{_download_error_message(completed.stderr, url)}"
+        )
 
     candidates = [
         path
