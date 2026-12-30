@@ -13,13 +13,20 @@ original shots are never reused.
   Without it the task fails at the preparing stage with an explicit message.
 - The site must be one yt-dlp can download without a login. Private or
   login-only pages fail with the downloader's last error line.
+- yt-dlp asks for an H.264 video stream merged into MP4 first, because some
+  hosts default to AV1/HEVC that FFmpeg builds without a software decoder
+  cannot extract frames from. A site that only offers other codecs still
+  downloads, but frame descriptions may then be empty.
 - A vision-capable model for key frame descriptions. The configured LLM
   provider must be OpenAI-compatible and its model must accept `image_url`
   content parts. Set `reference_vision_model` in `[app]` to point the frame
   descriptions at a specific vision model; leave it empty to use the active
   provider model.
-- Whisper for the transcript, as for any subtitle job. Without a usable
-  transcription the analysis still runs on the video format and frames alone.
+- Whisper for the transcript, as for any subtitle job. The first pass uses the
+  normal VAD filter; if it yields no cues the analysis retries once without it,
+  because music-heavy clips can lose the whole narration to VAD. Without a
+  usable transcription the analysis still runs on the video format and frames
+  alone.
 
 ## Use it
 

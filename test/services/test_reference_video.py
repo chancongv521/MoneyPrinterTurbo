@@ -2,6 +2,7 @@
 
 import socket
 import subprocess
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -205,6 +206,73 @@ class TestAnalyze:
             pytest.raises(reference_video.ReferenceVideoError, match="Unsupported URL"),
         ):
             reference_video._download("https://example.com/v", tmp_path)
+
+    def test_download_prefers_h264_video_and_merges_to_mp4(self, tmp_path):
+        captured = {}
+
+        def fake_run(command, **_kwargs):
+            captured["command"] = command
+            (tmp_path / "reference.mp4").write_bytes(b"x")
+            return subprocess.CompletedProcess(args=command, returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(reference_video.shutil, "which", return_value="/usr/bin/yt-dlp"),
+            patch.object(reference_video.subprocess, "run", side_effect=fake_run),
+        ):
+            reference_video._download("https://example.com/v", tmp_path)
+
+        command = captured["command"]
+        fmt = command[command.index("-f") + 1]
+        assert fmt.startswith("bv*[vcodec^=avc1]+ba/")
+        assert command[command.index("--merge-output-format") + 1] == "mp4"
+        assert command[-1] == "https://example.com/v"
+
+
+class TestTranscribeRetry:
+    def _fake_create(self, outputs):
+        calls = []
+
+        def create(**kwargs):
+            calls.append(kwargs["vad_filter"])
+            cues_to_write = outputs[len(calls) - 1]
+            path = Path(kwargs["subtitle_file"])
+            if cues_to_write:
+                path.write_text(cues_to_write, encoding="utf-8")
+            elif path.exists():
+                path.unlink()
+
+        return create, calls
+
+    def test_retries_without_vad_when_first_pass_has_no_cues(self, tmp_path):
+        srt = tmp_path / "a.srt"
+        srt_text = "1\n00:00:00,000 --> 00:00:02,000\n旁白一句\n"
+        create, calls = self._fake_create(["", srt_text])
+        with patch.object(reference_video.subtitle, "create", side_effect=create):
+            result = reference_video._transcribe(tmp_path / "a.wav", srt)
+
+        assert calls == [True, False]
+        assert result["text"] == "旁白一句"
+        assert result["cues"][0]["end"] == 2.0
+
+    def test_does_not_retry_when_first_pass_has_cues(self, tmp_path):
+        srt = tmp_path / "b.srt"
+        create, calls = self._fake_create(
+            ["1\n00:00:00,000 --> 00:00:01,000\n一句\n"]
+        )
+        with patch.object(reference_video.subtitle, "create", side_effect=create):
+            result = reference_video._transcribe(tmp_path / "b.wav", srt)
+
+        assert calls == [True]
+        assert result["text"] == "一句"
+
+    def test_returns_empty_when_both_passes_produce_nothing(self, tmp_path):
+        srt = tmp_path / "c.srt"
+        create, calls = self._fake_create(["", ""])
+        with patch.object(reference_video.subtitle, "create", side_effect=create):
+            result = reference_video._transcribe(tmp_path / "c.wav", srt)
+
+        assert calls == [True, False]
+        assert result == {"text": "", "cues": []}
 
 
 class TestTaskIntegration:

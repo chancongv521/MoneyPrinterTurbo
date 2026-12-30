@@ -141,6 +141,12 @@ def _download(url: str, work_dir: Path) -> Path:
         "--no-warnings",
         "--no-progress",
         "--restrict-filenames",
+        # Prefer H.264: some hosts default to AV1/HEVC, which many FFmpeg
+        # builds cannot decode in software, leaving no frames to describe.
+        "-f",
+        "bv*[vcodec^=avc1]+ba/bv*[vcodec^=h264]+ba/bv*+ba/b",
+        "--merge-output-format",
+        "mp4",
         "--max-filesize",
         f"{limit // (1024 * 1024)}M",
         "-o",
@@ -257,28 +263,45 @@ def _cue_seconds(header: str) -> tuple[float, float]:
     return start, end
 
 
-def _transcribe(audio_path: Path, srt_path: Path) -> dict:
-    """复用项目里的 Whisper 链路，返回文本、语种与逐句时长。"""
-    try:
-        subtitle.create(
-            audio_file=str(audio_path),
-            subtitle_file=str(srt_path),
-            word_level=False,
-            log_details=False,
-        )
-    except Exception as exc:  # noqa: BLE001 - transcription is best effort
-        logger.warning(f"reference transcription failed: {exc}")
-        return {"text": "", "cues": []}
+def _read_srt_cues(srt_path: Path) -> list[dict]:
     if not srt_path.is_file():
-        return {"text": "", "cues": []}
-    subtitles = subtitle.file_to_subtitles(str(srt_path))
+        return []
     cues = []
-    for _index, header, text in subtitles:
+    for _index, header, text in subtitle.file_to_subtitles(str(srt_path)):
         text = (text or "").strip()
         if not text:
             continue
         start, end = _cue_seconds(header)
         cues.append({"text": text, "start": start, "end": end})
+    return cues
+
+
+def _transcribe(audio_path: Path, srt_path: Path) -> dict:
+    """复用项目里的 Whisper 链路，返回文本、语种与逐句时长。
+
+    先用带 VAD 过滤的默认链路；参考视频常含配乐，VAD 可能把整段人声滤掉，
+    没有产出任何字幕时去掉 VAD 再试一次。
+    """
+    cues: list[dict] = []
+    for vad_filter in (True, False):
+        try:
+            subtitle.create(
+                audio_file=str(audio_path),
+                subtitle_file=str(srt_path),
+                word_level=False,
+                log_details=False,
+                vad_filter=vad_filter,
+            )
+        except Exception as exc:  # noqa: BLE001 - transcription is best effort
+            logger.warning(f"reference transcription failed: {exc}")
+            return {"text": "", "cues": []}
+        cues = _read_srt_cues(srt_path)
+        if cues:
+            break
+        if vad_filter:
+            logger.info(
+                "reference transcription produced no cues with VAD; retrying without it"
+            )
     text = " ".join(cue["text"] for cue in cues)
     return {"text": text, "cues": cues}
 

@@ -166,6 +166,7 @@ def create(
     subtitle_file: str = "",
     word_level: bool = False,
     log_details: bool = True,
+    vad_filter: bool = True,
 ):
     whisper_language = validate_language()
     if not _ensure_model_loaded():
@@ -179,12 +180,18 @@ def create(
     if not subtitle_file:
         subtitle_file = f"{audio_file}.srt"
 
+    # vad_filter is on for normal narration jobs. Callers analyzing reference
+    # audio retry without it, because VAD can discard a whole music-heavy clip.
+    vad_options = (
+        {"vad_filter": True, "vad_parameters": dict(min_silence_duration_ms=500)}
+        if vad_filter
+        else {"vad_filter": False}
+    )
     segments, info = model.transcribe(
         audio_file,
         beam_size=5,
         word_timestamps=True,
-        vad_filter=True,
-        vad_parameters=dict(min_silence_duration_ms=500),
+        **vad_options,
         **({"initial_prompt": initial_prompt} if initial_prompt else {}),
         **({"language": whisper_language} if whisper_language else {}),
     )
