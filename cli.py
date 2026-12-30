@@ -377,6 +377,22 @@ Batch manifests:
         default=None,
         help="replace the default LLM system prompt for script generation",
     )
+    content_group.add_argument(
+        "--reference-video-url",
+        default="",
+        help=(
+            "reference video page URL; downloads and analyzes it, then writes "
+            "the script and pacing from its structure (requires yt-dlp)"
+        ),
+    )
+    content_group.add_argument(
+        "--no-reference-apply-style",
+        action="store_true",
+        help=(
+            "with --reference-video-url, keep the explicit aspect ratio and "
+            "clip duration instead of copying them from the reference video"
+        ),
+    )
 
     material_group = parser.add_argument_group("materials and pipeline")
     material_group.add_argument(
@@ -838,10 +854,13 @@ Batch manifests:
 
     if (
         not args.batch_file
+        and not (args.reference_video_url or "").strip()
         and not args.video_subject.strip()
         and not args.video_script.strip()
     ):
-        parser.error("one of --video-subject or --video-script is required")
+        parser.error(
+            "one of --video-subject, --video-script or --reference-video-url is required"
+        )
 
     if not args.batch_file and args.video_source == "local" and args.stop_at == "terms":
         parser.error(
@@ -1139,6 +1158,8 @@ def build_video_params(args: argparse.Namespace) -> VideoParams:
         "video_aspect": args.video_aspect,
         "voice_name": _resolve_voice_name(args, ui_config),
         "subtitle_enabled": _resolve_subtitle_enabled(args, ui_config),
+        "reference_video_url": args.reference_video_url,
+        "reference_apply_style": not args.no_reference_apply_style,
     }
 
     optional_arg_names = [
@@ -1404,8 +1425,14 @@ def _validate_batch_task_params(
     clipcloud_charge_confirmed: bool = False,
     aigei_charge_confirmed: bool = False,
 ) -> None:
-    if not params.video_subject.strip() and not params.video_script.strip():
-        raise ValueError("one of video_subject or video_script is required")
+    if (
+        not params.video_subject.strip()
+        and not params.video_script.strip()
+        and not (getattr(params, "reference_video_url", "") or "").strip()
+    ):
+        raise ValueError(
+            "one of video_subject, video_script or reference_video_url is required"
+        )
 
     if params.video_source not in CLI_VIDEO_SOURCES:
         raise ValueError(

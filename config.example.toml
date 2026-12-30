@@ -474,6 +474,25 @@ twelvelabs_rerank_terms = false
 # 默认关闭，开启后会减少随机性，使素材顺序更贴近文案结构。
 match_materials_to_script = false
 
+# Optional reference video recreation (see app/services/reference_video.py).
+# A reference_video_url task downloads the video with yt-dlp (must be in PATH),
+# transcribes it with Whisper, describes its key frames, and writes a new
+# script from the structure and pacing. These limits bound the download and
+# the video itself; values out of range fall back to the defaults.
+reference_video_max_duration_seconds = 300
+reference_video_max_download_mb = 300
+reference_frame_count = 6
+# Vision model used to describe the reference key frames. Empty uses the
+# configured LLM provider's model, which must accept image input.
+reference_vision_model = ""
+
+# Optional rerank endpoint for reordering search terms by topic relevance.
+# Leave term_rerank_url empty to disable. When the key is empty the active
+# LLM provider's api_key is reused, which fits a gateway serving both.
+term_rerank_url = ""
+term_rerank_api_key = ""
+term_rerank_timeout_seconds = 30
+
 # Optional Sonilo video-matched original background music.
 # Create a key at https://platform.sonilo.com/dashboard. The WebUI can also save
 # this value, or you can set the SONILO_API_KEY environment variable instead.

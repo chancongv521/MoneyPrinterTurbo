@@ -10,6 +10,7 @@ from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from functools import partial
 from os import path
+from pathlib import Path
 from uuid import uuid4
 
 from filelock import FileLock, Timeout as FileLockTimeout
@@ -17,7 +18,7 @@ from loguru import logger
 
 from app.config import config
 from app.models import const
-from app.models.schema import VideoConcatMode, VideoParams
+from app.models.schema import VideoAspect, VideoConcatMode, VideoParams
 from app.providers.material import image, wavespeed
 from app.providers.material.common import normalize_api_keys
 from app.providers.material.registry import SUPPORTED_VIDEO_SOURCES
@@ -42,10 +43,12 @@ from app.services import (
     metaso_minimax,
     muapi,
     ofox,
+    reference_video,
     render_backend,
     sonilo,
     subtitle,
     task_artifacts,
+    term_rerank,
     twelvelabs,
     useapi,
     useapi_music,
@@ -515,6 +518,72 @@ def generate_script(task_id, params):
     return video_script
 
 
+def analyze_reference_video(task_id, params):
+    """下载并拆解参考视频；成功时把结果写回 params，失败时标记任务失败。
+
+    拆解结果只保留在任务目录和公开摘要里，不保存下载的原始视频或帧图片。
+    """
+    url = (getattr(params, "reference_video_url", "") or "").strip()
+    work_dir = path.join(utils.task_dir(task_id), "reference")
+    try:
+        analysis = reference_video.analyze(url, Path(work_dir))
+        parsed = None
+        if not (params.video_script or "").strip():
+            terms_amount = 8 if params.match_materials_to_script else 5
+            parsed = reference_video.write_script(
+                analysis,
+                subject=params.video_subject,
+                language=params.video_language or "",
+                terms_amount=terms_amount,
+            )
+    except reference_video.ReferenceVideoError as exc:
+        _mark_task_failed(task_id, "preparing", str(exc))
+        return None
+    except Exception as exc:  # noqa: BLE001 - surface the reason on the task
+        logger.exception(f"reference video analysis crashed: {exc}")
+        _mark_task_failed(task_id, "preparing", f"reference video analysis failed: {exc}")
+        return None
+
+    if not (params.video_script or "").strip() and parsed is None:
+        _mark_task_failed(
+            task_id,
+            "script",
+            "failed to generate a script from the reference video",
+        )
+        return None
+
+    # 沿用参考视频的画幅与节奏，覆盖调用方的默认值；显式关闭时保持原样。
+    if getattr(params, "reference_apply_style", True):
+        aspect = analysis.get("aspect")
+        if aspect in {"16:9", "9:16", "1:1"}:
+            params.video_aspect = VideoAspect(aspect)
+        params.video_clip_duration = reference_video.suggested_clip_duration(analysis)
+
+    if parsed is not None:
+        if not params.video_subject.strip() and parsed["subject"]:
+            params.video_subject = parsed["subject"]
+        if not params.video_subject.strip():
+            params.video_subject = "参考视频复刻"
+        params.video_script = parsed["script"]
+        if parsed["terms"] and not params.video_terms:
+            params.video_terms = parsed["terms"]
+
+    try:
+        sm.state.patch_task(
+            task_id,
+            reference_video=reference_video.analysis_summary(analysis),
+        )
+    except Exception as exc:  # noqa: BLE001 - diagnostics must not fail the task
+        logger.warning(f"failed to record reference video summary: {exc}")
+
+    logger.info(
+        f"reference video prepared: task_id={task_id}, "
+        f"aspect={analysis.get('aspect')}, "
+        f"clip_duration={reference_video.suggested_clip_duration(analysis)}"
+    )
+    return analysis
+
+
 def generate_terms(task_id, params, video_script):
     logger.info("\n\n## generating video terms")
     video_terms = params.video_terms
@@ -557,6 +626,8 @@ def generate_terms(task_id, params, video_script):
             video_subject=params.video_subject,
             search_terms=video_terms,
         )
+        # 可选的 rerank 网关重排：未配置 term_rerank_url 时不产生任何请求。
+        video_terms = term_rerank.rerank_terms(params.video_subject, video_terms)
 
     return video_terms
 
@@ -2113,6 +2184,16 @@ def _run_pipeline(
             "ffmpeg is not available; install ffmpeg or set app.ffmpeg_path "
             "in config.toml to a working ffmpeg executable",
         )
+
+    # 0. Analyze the optional reference video before writing the script.
+    if getattr(params, "reference_video_url", "").strip():
+        generation_progress.stage("preparing")
+        analysis = analyze_reference_video(task_id, params)
+        if analysis is None:
+            # 具体失败原因已由 analyze_reference_video 写入任务状态。
+            return _mark_task_failed(
+                task_id, "preparing", "reference video analysis failed"
+            )
 
     # 1. Generate script
     generation_progress.stage("script")

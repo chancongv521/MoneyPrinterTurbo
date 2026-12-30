@@ -557,6 +557,18 @@ def _render_script_settings(panel, params):
                 height=96,
                 key="video_subject",
             ).strip()
+            params.reference_video_url = st.text_input(
+                tr("Reference Video URL"),
+                help=tr("Reference Video URL Help"),
+                key="reference_video_url",
+                max_chars=2000,
+            ).strip()
+            if params.reference_video_url:
+                params.reference_apply_style = st.checkbox(
+                    tr("Reference Video Apply Style"),
+                    value=True,
+                    key="reference_apply_style",
+                )
 
             video_languages = [
                 (tr("Auto Detect"), ""),

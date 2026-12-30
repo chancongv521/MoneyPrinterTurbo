@@ -541,6 +541,10 @@
     "Confirm Studio Router Charge": "I authorize paid video generation with this Studio Router configuration.",
     "Confirm Studio Router Charge Required": "Confirm the Studio Router video generation charges before starting.",
     "Studio Router video generation requires an API key": "Enter a Studio Router API key in the video material settings.",
-    "Unsupported Studio Router text-to-video model": "Select a supported Studio Router text-to-video model."
+    "Unsupported Studio Router text-to-video model": "Select a supported Studio Router text-to-video model.",
+    "Reference Video URL": "Reference Video URL",
+    "Reference Video URL Help": "Paste a video page URL to download and analyze it, then write a new script with the same structure and pacing (requires yt-dlp).",
+    "Reference Video Apply Style": "Copy the reference video's aspect ratio and pacing",
+    "Reference Video URL Invalid": "Reference video URL is invalid; it must start with http:// or https://"
   }
 }

@@ -40,7 +40,10 @@ def prepare_generation_inputs(
     unmet_restore_requirements, tr, uploaded_audio_id=None,
 ):
     """Return the worker's provider-specific inputs only after validation."""
-    if not params.video_subject and not params.video_script:
+    reference_url = (getattr(params, "reference_video_url", "") or "").strip()
+    if reference_url and not reference_url.lower().startswith(("http://", "https://")):
+        raise GenerationAdmissionError(tr("Reference Video URL Invalid"))
+    if not params.video_subject and not params.video_script and not reference_url:
         raise GenerationAdmissionError(tr("Video Script and Subject Cannot Both Be Empty"))
 
     if voice_mode == VOICE_MODE_TTS and not params.voice_name:

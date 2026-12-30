@@ -50,6 +50,10 @@ def _apply_restored_params(params, *, tr):
     st.session_state["video_subject"] = params.get("video_subject") or ""
     st.session_state["video_script"] = params.get("video_script") or ""
     st.session_state["video_terms"] = str(video_terms)
+    st.session_state["reference_video_url"] = params.get("reference_video_url") or ""
+    st.session_state["reference_apply_style"] = bool(
+        params.get("reference_apply_style", True)
+    )
     _set_stable_widget_value(
         "script_language_select", params.get("video_language") or ""
     )

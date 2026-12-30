@@ -134,6 +134,13 @@ class VideoParams(BaseModel):
         None  # Materials used to generate the video
     )
 
+    # Optional reference video URL. When set, the pipeline downloads and
+    # analyzes it, then writes the script from its structure and style.
+    reference_video_url: str = Field(default="", max_length=2000)
+    # Copy the reference video's aspect ratio and per-line pacing unless the
+    # caller wants to keep the explicit output settings.
+    reference_apply_style: bool = True
+
     custom_audio_file: Optional[str] = (
         None  # Custom audio file path, will ignore TTS and can still use Whisper subtitles
     )
@@ -383,6 +390,12 @@ class TaskVideoRequest(VideoParams, BaseModel):
 
 class TaskQueryRequest(BaseModel):
     pass
+
+
+class ReferenceVideoRequest(TaskVideoRequest):
+    """POST /videos/reference: 主题可省略，由参考视频拆解结果决定。"""
+
+    video_subject: str = ""
 
 
 class VideoScriptRequest(VideoScriptParams, BaseModel):

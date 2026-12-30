@@ -105,6 +105,8 @@ def _generate_response(
     app_config=None,
     request_timeout: float | None = None,
     max_retries: int | None = None,
+    image_urls: list[str] | None = None,
+    model_override: str | None = None,
 ) -> str:
     credentials = []
     provider = None
@@ -143,6 +145,8 @@ def _generate_response(
                 f"{llm_provider} model '{configured_model}' is deprecated, "
                 f"fallback to '{model_name}'"
             )
+        if model_override and model_override.strip():
+            model_name = model_override.strip()
         configured_base_url = configured_text("base_url")
         base_url = provider.resolve_base_url(configured_base_url)
         if configured_base_url and configured_base_url.strip().rstrip("/") in {
@@ -246,6 +250,7 @@ def _generate_response(
                 request_timeout=request_timeout, max_retries=max_retries,
                 credentials=credentials,
                 default_headers=provider.request_headers_for(base_url),
+                image_urls=image_urls,
             )
 
         raise ValueError(f"{llm_provider}: unsupported LLM adapter '{adapter}'")

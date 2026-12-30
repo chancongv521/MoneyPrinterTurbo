@@ -1163,6 +1163,10 @@
     "Open Storage Folder Short": "打开",
     "Storage Folder Invalid": "请输入可写目录的绝对路径。",
     "Storage Folder Open Failed": "无法打开文件夹。",
-    "Storage Folder Restart": "重启后，新任务将使用新目录。已有文件保留在原目录。"
+    "Storage Folder Restart": "重启后，新任务将使用新目录。已有文件保留在原目录。",
+    "Reference Video URL": "参考视频链接",
+    "Reference Video URL Help": "粘贴一条视频页面链接，下载并拆解后按它的结构与节奏生成新文案（需要 yt-dlp）。",
+    "Reference Video Apply Style": "沿用参考视频的画幅与节奏",
+    "Reference Video URL Invalid": "参考视频链接无效，必须以 http:// 或 https:// 开头"
   }
 }

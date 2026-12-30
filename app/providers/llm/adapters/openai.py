@@ -19,10 +19,29 @@ from app.providers.llm.transport import close_transport, sdk_transport_options
 from app.utils.request_logging import trace_sdk_call
 
 
-def chat_completion(client, *, prompt, model_name, llm_provider, base_url) -> str:
+def _chat_content(prompt, image_urls):
+    """Build the user message content; plain text keeps the original string form.
+
+    Vision models accept a list of content parts instead. Only providers whose
+    adapter is OpenAI-compatible are offered images, so the text-only path is
+    byte-for-byte unchanged for every existing caller.
+    """
+    if not image_urls:
+        return prompt
+    content = [{"type": "text", "text": prompt}]
+    content.extend(
+        {"type": "image_url", "image_url": {"url": url}} for url in image_urls
+    )
+    return content
+
+
+def chat_completion(
+    client, *, prompt, model_name, llm_provider, base_url, image_urls=None
+) -> str:
     response = trace_sdk_call(
         llm_provider, base_url, client.chat.completions.create,
-        model=model_name, messages=[{"role": "user", "content": prompt}]
+        model=model_name,
+        messages=[{"role": "user", "content": _chat_content(prompt, image_urls)}],
     )
     if response:
         if isinstance(response, ChatCompletion):
@@ -63,10 +82,15 @@ ADAPTERS = frozenset({
 def generate(
     *, adapter, prompt, model_name, llm_provider, api_key, base_url,
     api_version, extra_values, request_timeout, max_retries, credentials,
-    default_headers=None,
+    default_headers=None, image_urls=None,
 ) -> str:
     sdk_client = None
     sdk_stream = None
+    if image_urls and adapter != "openai_compatible":
+        raise ValueError(
+            f"{llm_provider}: image input is only supported by the "
+            "openai_compatible adapter"
+        )
     try:
         if adapter == "cloudflare_ai_gateway":
             account_id = extra_values["account_id"]
@@ -227,6 +251,7 @@ def generate(
         return chat_completion(
             client, prompt=prompt, model_name=model_name,
             llm_provider=llm_provider, base_url=base_url,
+            image_urls=image_urls,
         )
     finally:
         close_transport(sdk_stream, sdk_client)

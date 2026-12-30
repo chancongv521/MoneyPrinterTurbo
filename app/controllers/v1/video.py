@@ -29,6 +29,7 @@ from app.models.schema import (
     TaskQueryResponse,
     TaskResponse,
     TaskVideoRequest,
+    ReferenceVideoRequest,
     VideoMaterialUploadResponse,
     VideoMaterialRetrieveResponse
 )
@@ -213,6 +214,23 @@ def _parse_byte_range(
 def create_video(
     background_tasks: BackgroundTasks, request: Request, body: TaskVideoRequest
 ):
+    return create_task(request, body, stop_at="video")
+
+
+@router.post(
+    "/videos/reference",
+    response_model=TaskResponse,
+    summary="Generate a short video from a reference video URL",
+)
+def create_video_from_reference(
+    background_tasks: BackgroundTasks, request: Request, body: ReferenceVideoRequest
+):
+    if not (body.reference_video_url or "").strip():
+        raise HttpException(
+            task_id=base.get_task_id(request),
+            status_code=400,
+            message=f"{base.get_task_id(request)}: reference_video_url is required",
+        )
     return create_task(request, body, stop_at="video")
 
 
